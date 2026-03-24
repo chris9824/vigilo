@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  Design system Vigilo — SaaS B2B cybersécurité (fond teinté, cartes blanches, accent indigo).
+  Les utilitaires Tailwind étendent ces variables via tailwind.config.ts (couleurs vigilo.*).
+*/
+:root {
+  --vigilo-canvas: #f8fafc;
+  --vigilo-card: #ffffff;
+  --vigilo-border: #e2e8f0;
+  --vigilo-fg: #0f172a;
+  --vigilo-fg-muted: #475569;
+  --vigilo-accent: #1d4ed8;
+  --vigilo-accent-hover: #1e40af;
+  --vigilo-success: #16a34a;
+  --vigilo-warning: #d97706;
+  --vigilo-danger: #dc2626;
+  --vigilo-shadow-card: 0 1px 2px rgb(15 23 42 / 0.04),
+    0 4px 12px rgb(15 23 42 / 0.06);
+}
+
+@layer base {
+  body {
+    color: var(--vigilo-fg);
+    background: var(--vigilo-canvas);
+  }
+}
+
+@layer utilities {
+  .text-balance-safe {
+    text-wrap: balance;
+  }
+}

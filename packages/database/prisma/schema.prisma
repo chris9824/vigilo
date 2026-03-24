@@ -1,0 +1,291 @@
+// Vigilo — schéma Prisma MVP (diagnostic cybersécurité PME)
+// Le scoring est déterministe (calculé côté application). L’IA ne modifie pas les scores.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum AssessmentStatus {
+  DRAFT
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum QuestionType {
+  BOOLEAN
+  SINGLE_CHOICE
+  MULTI_CHOICE
+  SCALE
+}
+
+enum OrganizationSize {
+  MICRO // 1–9
+  SMALL // 10–49
+  MEDIUM // 50–249
+  LARGE // 250–999
+  ENTERPRISE // 1000+
+}
+
+// ---------------------------------------------------------------------------
+// Utilisateur & organisation (MVP : 1 utilisateur = 1 organisation possédée)
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  ownedOrganization Organization? @relation("OrganizationOwner")
+  assessments       Assessment[]  @relation("AssessmentAuthor")
+  refreshTokens     RefreshToken[]
+}
+
+/// Jetons de rafraîchissement opaques (hash stocké). Révocation possible par suppression en base.
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Organization {
+  id        String            @id @default(cuid())
+  name      String
+  sector    String?
+  size      OrganizationSize?
+  country   String?
+  province  String?
+
+  /// Propriétaire unique (pas de table Membership en MVP)
+  ownerId String @unique
+  owner   User   @relation("OrganizationOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  assessments Assessment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId])
+}
+
+// ---------------------------------------------------------------------------
+// Référentiel questionnaire
+// ---------------------------------------------------------------------------
+
+model Category {
+  id          String  @id @default(cuid())
+  /// Code stable (ex. GOVERNANCE) pour seeds et scoring
+  code        String  @unique
+  title       String
+  description String?
+  /// Ordre d’affichage dans le questionnaire
+  order       Int
+  /// Pondération optionnelle pour le moteur de scoring (0–1 ou autre convention métier)
+  weight      Float?  @default(1)
+  /// Référentiel publiable ou masqué sans supprimer les données
+  isActive    Boolean @default(true)
+
+  questions        Question[]
+  recommendations  Recommendation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([order])
+  @@index([isActive])
+}
+
+model Question {
+  id         String       @id @default(cuid())
+  categoryId String
+  category   Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  /// Code stable unique (ex. GOV-001)
+  code       String       @unique
+  text       String
+  type       QuestionType
+  order      Int
+  helpText   String?
+
+  /// Points maximum attribuables à cette question une fois le scoring exécuté
+  maxScore Float @default(0)
+
+  /// Pour type SCALE : bornes numériques (ex. 1–5). Nullable pour les autres types.
+  scaleMin Int?
+  scaleMax Int?
+
+  /// Options pour SINGLE_CHOICE / MULTI_CHOICE : tableau JSON
+  /// Ex. [{ "id": "a", "label": "Oui, formalisé", "score": 100 }, ...]
+  /// Les réponses utilisateur référencent ces ids dans AssessmentAnswer.value
+  options Json?
+
+  isActive Boolean @default(true)
+
+  answers AssessmentAnswer[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([categoryId, order])
+  @@index([isActive])
+}
+
+/// Recommandations génériques liées optionnellement à une catégorie (guides, quick wins)
+model Recommendation {
+  id          String    @id @default(cuid())
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  code        String?   @unique
+  title       String
+  description String
+  order       Int       @default(0)
+  isActive    Boolean   @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([order])
+  @@index([isActive])
+}
+
+// ---------------------------------------------------------------------------
+// Évaluation & réponses
+// ---------------------------------------------------------------------------
+
+model Assessment {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdByUserId String
+  author         User              @relation("AssessmentAuthor", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  title  String?
+  status AssessmentStatus @default(DRAFT)
+
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  answers        AssessmentAnswer[]
+  scoreBreakdown ScoreBreakdown?
+  aiReport       AIReport?
+  reports        GeneratedReport[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([createdByUserId])
+}
+
+model AssessmentAnswer {
+  id            String @id @default(cuid())
+  assessmentId  String
+  assessment    Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  questionId    String
+  question      Question   @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  /// Réponse normalisée : ex. { "boolean": true }, { "optionId": "a" }, { "optionIds": ["a","b"] }, { "scale": 4 }
+  value Json
+
+  /// Points obtenus pour cette question après exécution du moteur de scoring (hors IA)
+  scoreEarned Float?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([assessmentId, questionId])
+  @@index([questionId])
+}
+
+// ---------------------------------------------------------------------------
+// Résultats déterministes (scoring applicatif)
+// ---------------------------------------------------------------------------
+
+model ScoreBreakdown {
+  id            String     @id @default(cuid())
+  assessmentId  String     @unique
+  assessment    Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  globalScore Float
+  riskLevel   RiskLevel
+
+  /// Scores par catégorie : ex. { "catId": { "score": 72, "maxScore": 100 } }
+  categoryScores Json
+
+  /// Listes produites par le moteur (pas par l’IA) : textes courts, codes, etc.
+  priorities    Json?
+  quickWins     Json?
+  topWeaknesses Json?
+
+  computedAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Sorties IA (texte uniquement, pas de calcul de score)
+// ---------------------------------------------------------------------------
+
+model AIReport {
+  id           String     @id @default(cuid())
+  assessmentId String     @unique
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  executiveSummary String @db.Text
+  /// Explication pédagogique (équivalent « businessFriendlyExplanation » côté API)
+  plainExplanation String @db.Text
+  actionPlan30     String @db.Text
+  actionPlan90     String @db.Text
+
+  /// Avertissements ou notes optionnels (listes courtes, Markdown autorisé)
+  warnings String? @db.Text
+
+  model         String?
+  promptVersion String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Rapports générés (PDF ou autre) — historisable
+// ---------------------------------------------------------------------------
+
+model GeneratedReport {
+  id           String     @id @default(cuid())
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  /// URL signée, clé stockage objet, ou chemin relatif selon l’implémentation
+  storageKey String?
+  mimeType   String  @default("application/pdf")
+  checksum   String?
+
+  generatedAt DateTime @default(now())
+
+  @@index([assessmentId, generatedAt])
+}

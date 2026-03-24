@@ -1,0 +1,21 @@
+{
+  "name": "vigilo",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "postinstall": "pnpm run db:generate && pnpm run build:shared",
+    "build:shared": "pnpm --filter @vigilo/shared build",
+    "dev": "pnpm run build:shared && pnpm run --parallel dev:api dev:web",
+    "dev:api": "pnpm --filter @vigilo/api dev",
+    "dev:web": "pnpm --filter @vigilo/web dev",
+    "build": "pnpm -r run build",
+    "lint": "pnpm -r run lint",
+    "db:generate": "pnpm --filter @vigilo/database generate",
+    "db:migrate": "pnpm --filter @vigilo/database migrate",
+    "db:push": "pnpm --filter @vigilo/database push",
+    "db:seed": "pnpm --filter @vigilo/database seed"
+  }
+}
